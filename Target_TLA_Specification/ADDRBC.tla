@@ -1,4 +1,4 @@
-------------------------------- MODULE ADDRBC_Ordered -------------------------------
+------------------------------- MODULE ADDRBC -------------------------------
 EXTENDS FiniteSets, Naturals, Sequences, TLC
 
 CONSTANTS
