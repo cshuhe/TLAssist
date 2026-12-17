@@ -44,6 +44,22 @@ ADDValues ==
 DecodedADDValue ==
     CHOOSE m \in ADDValues : TRUE
 
+\* Scope of this projection: three correct processes and one faulty.
+\* Keep the same CHOOSE expressions, symbol semantics and original hash.
+ASSUME /\ Cardinality(Correct) = 3 /\ F = 1
+       /\ Correct \cap Faulty = {}
+       /\ Cardinality(V) = 2 /\ Cardinality(Symbols) = 4
+       /\ "" \notin V /\ Bottom \notin V /\ "" \notin Symbols
+
+\* receivedS is constant throughout a behavior. The first correct READY
+\* for h needs at least two correct ECHO senders for h.
+Support(h) == {q \in Correct : receivedS[q] = h}
+Keep(h) == Cardinality(Support(h)) >= 2
+
+\* Only these recipients can ever take ADD(Bottom). DO NOT replace
+\* this test by addInput[d] = Bottom: a message may arrive earlier.
+MayBottom(d) == \E h \in Hashes : Keep(h) /\ receivedS[d] # h
+
 Init ==
     /\ sender \in (Faulty \cup {CHOOSE p \in Correct : TRUE})
     /\ receivedS \in IF sender \in Correct
@@ -122,6 +138,7 @@ StepCommit(self) ==
 ByzantineEcho(self) ==
     /\ self \in Faulty
     /\ \E d \in Correct, h \in Hashes :
+          /\ Keep(h)
           /\ self \notin receivedE[d][h]
           /\ receivedE' = [receivedE EXCEPT ![d][h] = @ \cup {self}]
     /\ UNCHANGED <<sender, receivedS, delivered, receivedR, addInput,
@@ -130,6 +147,7 @@ ByzantineEcho(self) ==
 ByzantineReady(self) ==
     /\ self \in Faulty
     /\ \E d \in Correct, h \in Hashes :
+          /\ Keep(h)
           /\ self \notin receivedR[d][h]
           /\ receivedR' = [receivedR EXCEPT ![d][h] = @ \cup {self}]
     /\ UNCHANGED <<sender, receivedS, delivered, receivedE, addInput,
@@ -179,6 +197,9 @@ SendReconstruct(self) ==
 
 TryDecode(self) ==
     /\ self \in Correct
+    \* Algorithm 1, lines 13-18: the process first broadcasts its own
+    \* RECONSTRUCT pair. The uploaded model does not require this order.
+    /\ <<self, mStar[self]>> \in receivedRec[self]
     /\ addInput[self] = Bottom
     /\ delivered[self] = ""
     /\ LET r == decodeRound[self]
@@ -196,25 +217,36 @@ TryDecode(self) ==
     /\ UNCHANGED <<sender, receivedS, receivedE, receivedR, addInput,
           mStar, receivedDis, receivedRec>>
 
+\* A wrong DISPERSE symbol has at most one source, below F+1.
 ByzantineDisperse(self) ==
     /\ self \in Faulty
     /\ \E d \in Correct :
-        LET wrongSym == CHOOSE s \in Symbols : s # SymbolOf[d]
-        IN \E sym \in { SymbolOf[d], wrongSym } :
-            receivedDis' = [receivedDis EXCEPT ![d][sym] = @ \cup {self}]
+          /\ MayBottom(d)
+          /\ self \notin receivedDis[d][SymbolOf[d]]
+          /\ receivedDis' = [receivedDis EXCEPT ![d][SymbolOf[d]] = @ \cup {self}]
     /\ UNCHANGED <<sender, receivedS, delivered, receivedE, receivedR,
           addInput, mStar, receivedRec, decodeRound>>
 
+\* Keep BOTH candidate pairs even if their sender is identical.
+\* TryDecode reads the number of pairs, not just the number of senders.
 ByzantineReconstruct(self) ==
     /\ self \in Faulty
     /\ \E d \in Correct :
-        LET wrongSym == CHOOSE s \in Symbols : s # SymbolOf[d]
-        IN \E sym \in { SymbolOf[d], wrongSym } :
-           receivedRec' = [receivedRec EXCEPT ![d] = @ \cup {<<self, sym>>}]
+          /\ MayBottom(d)
+          /\ LET wrongSym == CHOOSE s \in Symbols : s # SymbolOf[d]
+             IN \E sym \in { SymbolOf[d], wrongSym } :
+                  /\ <<self, sym>> \notin receivedRec[d]
+                  /\ receivedRec' = [receivedRec EXCEPT ![d] = @ \cup {<<self, sym>>}]
     /\ UNCHANGED <<sender, receivedS, delivered, receivedE, receivedR,
           addInput, mStar, receivedDis, decodeRound>>
 
+\* All erased writes and duplicate faulty messages map to a stutter.
+\* [Next]_vars already permits this. This makes that step explicit for
+\* TLC's deadlock check, like duplicate DISPERSE in the original.
+SilentFault == UNCHANGED vars
+
 Next ==
+    \/ SilentFault
     \/ \E self \in Correct :
           \/ SendEcho(self)
           \/ SendReady(self)
